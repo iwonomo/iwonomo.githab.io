@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TextMode Image Converter</title>
+<style>
+:root{color-scheme:dark;--bg:#111318;--panel:#1b1e26;--line:#303542;--text:#eef0f6;--muted:#a5adbd;--accent:#9b8cff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,Segoe UI,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:24px}h1{font-size:25px;margin:0 0 5px}p{color:var(--muted);margin:0 0 18px}
+.layout{display:grid;grid-template-columns:340px minmax(0,1fr);gap:18px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:17px}
+label{display:block;font-weight:600;margin:12px 0 5px}input,select,button,textarea{font:inherit}input[type=number],select{width:100%;padding:9px;background:#10131a;color:var(--text);border:1px solid var(--line);border-radius:8px}
+input[type=range]{width:100%;accent-color:var(--accent)}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}.rangehead{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+button{border:0;border-radius:9px;padding:10px 13px;background:var(--accent);color:#171321;font-weight:700;cursor:pointer}button.secondary{background:#303644;color:var(--text)}button:disabled{opacity:.45;cursor:not-allowed}
+.drop{border:1px dashed #596174;border-radius:12px;padding:18px;text-align:center;cursor:pointer;background:#151821}.drop.drag{border-color:var(--accent);background:#222034}
+.preview{display:flex;align-items:center;justify-content:center;min-height:320px;background:#0b0d12;border-radius:10px;overflow:auto;padding:12px}
+canvas{image-rendering:pixelated;max-width:100%;max-height:70vh;object-fit:contain}
+.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}.status{font-size:13px;color:var(--muted);margin-top:8px}
+textarea{width:100%;height:230px;resize:vertical;background:#0d1016;color:#d9e3ff;border:1px solid var(--line);border-radius:9px;padding:12px;font:12px/1.45 ui-monospace,Consolas,monospace;margin-top:12px}
+.small{font-size:12px;color:var(--muted)}.check{display:flex;align-items:center;gap:8px;margin-top:12px}.check label{margin:0;font-weight:500}
+@media(max-width:800px){main{padding:14px}.layout{grid-template-columns:1fr}}
+#paint{background-color:#171a22;image-rendering:pixelated;outline:1px solid #596174}
+#paintWrap{position:relative;width:min(100%,600px);flex:0 0 auto}
+#paint{display:block;width:100%;height:auto;max-height:70vh}
+#brushCursor{position:absolute;display:none;pointer-events:none;border:1px solid #fff;box-shadow:0 0 0 1px #111;z-index:5}
+</style>
+</head>
+<body>
+<main>
+<h1>TextMode Studio</h1>
+<p>Преобразуй фотографию в цветной код для TextModeCloud. Всё работает локально в браузере.</p>
+<div class="layout">
+<section class="panel">
+  <div class="drop" id="drop">
+    <strong>Перетащи изображение сюда</strong><br><span class="small">или нажми, чтобы выбрать файл</span>
+    <input id="file" type="file" accept="image/*" hidden>
+  </div>
+  <div class="pair">
+    <div><label for="width">Ширина</label><input id="width" type="number" min="8" max="240" value="96"></div>
+    <div><label for="height">Высота</label><input id="height" type="number" min="8" max="240" value="96"></div>
+  </div>
+  <label for="fit">Как вписать изображение</label>
+  <select id="fit"><option value="contain">Вписать целиком (без обрезки)</option><option value="cover">Заполнить сетку (обрезать края)</option><option value="stretch">Растянуть (может исказить)</option></select>
+  <label>Яркость <span class="rangehead"><span></span><output id="brightnessVal">0</output></span></label>
+  <input id="brightness" type="range" min="-100" max="100" value="0">
+  <label>Контрастность <span class="rangehead"><span></span><output id="contrastVal">0</output></span></label>
+  <input id="contrast" type="range" min="-100" max="100" value="0">
+  <label>Насыщенность <span class="rangehead"><span></span><output id="saturationVal">0</output></span></label>
+  <input id="saturation" type="range" min="-100" max="100" value="0">
+  <label for="colors">Цвета</label>
+  <select id="colors"><option value="256">Палитра 256 цветов</option><option value="216">216 цветов</option><option value="16">16 основных цветов</option><option value="gray">Оттенки серого</option></select>
+  <label for="symbol">Символ</label>
+  <select id="symbol"><option value="█">█ — сплошной блок</option><option value="▓">▓ — плотная штриховка</option><option value="▒">▒ — средняя штриховка</option><option value="░">░ — лёгкая штриховка</option><option value="■">■ — квадрат</option><option value="●">● — круг</option></select>
+  <div class="check"><input type="checkbox" id="transparent"><label for="transparent">Тёмный фон вместо цвета фона</label></div>
+  <div class="actions"><button id="convert" disabled>Обновить предпросмотр</button><button class="secondary" id="reset">Сбросить настройки</button></div>
+  <div class="status" id="status">Загрузи изображение, чтобы начать.</div>
+</section>
+<section class="panel">
+  <strong>Предпросмотр</strong>
+  <div class="preview" style="margin-top:10px"><canvas id="canvas" width="1" height="1"></canvas></div>
+  <div class="actions"><button id="generate" disabled>Сгенерировать код</button><button class="secondary" id="copy" disabled>Копировать код</button><button class="secondary" id="download" disabled>Скачать .js</button></div>
+  <div class="panel" style="margin-top:16px;padding:13px;background:#151821">
+    <strong>Рисование и мини-анимация</strong>
+    <div class="small">Можно рисовать поверх загруженной картинки или создать кадр с нуля. Кликни по клетке, чтобы закрасить её.</div>
+    <div class="pair">
+      <div><label for="drawColor">Цвет кисти</label><input id="drawColor" type="color" value="#ffcc55" style="width:100%;height:39px;padding:3px"></div>
+      <div><label for="drawTool">Инструмент</label><select id="drawTool"><option value="pen">Кисть</option><option value="erase">Ластик</option><option value="fill">Заливка</option><option value="pick">Пипетка</option></select></div>
+    </div>
+    <div class="pair">
+      <div><label for="brushSize">Размер кисти</label><select id="brushSize"><option>1</option><option>2</option><option>3</option><option>5</option></select></div>
+      <div><label for="fps">Скорость анимации</label><select id="fps"><option value="200">5 кадров/с</option><option value="125">8 кадров/с</option><option value="100" selected>10 кадров/с</option><option value="67">15 кадров/с</option><option value="50">20 кадров/с</option></select></div>
+    </div>
+    <div class="preview" style="min-height:180px;margin-top:10px;touch-action:none">
+      <div id="paintWrap"><canvas id="paint" width="96" height="96" style="image-rendering:pixelated;cursor:none;touch-action:none"></canvas><div id="brushCursor"></div></div>
+    </div>
+    <div class="actions">
+      <button class="secondary" id="newFrame">+ Новый кадр</button>
+      <button class="secondary" id="dupFrame">Дублировать</button>
+      <button class="secondary" id="delFrame">Удалить кадр</button>
+      <button class="secondary" id="clearFrame">Очистить кадр</button>
+      <button class="secondary" id="undoBtn">↶ Отменить (Ctrl+Z)</button>
+    </div>
+    <div class="actions">
+      <button class="secondary" id="prevFrame">◀</button>
+      <button class="secondary" id="nextFrame">▶</button>
+      <button id="playAnim">▶ Проиграть</button>
+      <button class="secondary" id="stopAnim">■ Стоп</button>
+    </div>
+    <div class="status" id="frameInfo">Кадр 1 из 1</div>
+  </div>
+  <textarea id="output" spellcheck="false" placeholder="Здесь появится готовый код exports.frame(grid)..." readonly></textarea>
+  <div class="small">Совет: начни с 96 × 96. Для портретной фотографии попробуй 72 × 96 или 80 × 100. Итоговый размер сетки в TextModeCloud должен совпадать с выбранным.</div>
+</section>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let source=null, lastCode='';
+const file=$('file'), drop=$('drop'), canvas=$('canvas'), ctx=canvas.getContext('2d',{willReadFrequently:true});
+function setStatus(s){$('status').textContent=s}
+function loadFile(f){
+ if(!f||!f.type.startsWith('image/')){setStatus('Выбери файл изображения.');return}
+ const url=URL.createObjectURL(f), img=new Image();
+ img.onload=()=>{source=img;URL.revokeObjectURL(url);$('convert').disabled=false;$('generate').disabled=false;render();setStatus(`Загружено: ${img.naturalWidth} × ${img.naturalHeight}`)};
+ img.onerror=()=>{URL.revokeObjectURL(url);setStatus('Не удалось открыть это изображение.')};
+ img.src=url;
+}
+drop.addEventListener('click',()=>file.click());
+file.addEventListener('change',()=>loadFile(file.files[0]));
+['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('drag')}));
+['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('drag')}));
+drop.addEventListener('drop',ev=>loadFile(ev.dataTransfer.files[0]));
+function settings(){return {w:Math.max(8,Math.min(240,Number($('width').value)||96)),h:Math.max(8,Math.min(240,Number($('height').value)||96)),fit:$('fit').value,b:+$('brightness').value,c:+$('contrast').value,s:+$('saturation').value,colors:$('colors').value,symbol:$('symbol').value,transparent:$('transparent').checked}}
+function drawSource(target,w,h,o){
+ target.fillStyle='#101010';target.fillRect(0,0,w,h);
+ if(!source)return;
+ let dw=w,dh=h,dx=0,dy=0;
+ if(o.fit!=='stretch'){
+  const scale=o.fit==='cover'?Math.max(w/source.width,h/source.height):Math.min(w/source.width,h/source.height);
+  dw=source.width*scale;dh=source.height*scale;dx=(w-dw)/2;dy=(h-dh)/2;
+ }
+ target.imageSmoothingEnabled=true;target.imageSmoothingQuality='high';target.drawImage(source,dx,dy,dw,dh);
+}
+function xtermPalette(mode){
+ const p=[];
+ if(mode==='gray'){for(let i=0;i<24;i++){let v=Math.round(i*255/23);p.push([v,v,v])}return p}
+ const base=[[0,0,0],[128,0,0],[0,128,0],[128,128,0],[0,0,128],[128,0,128],[0,128,128],[192,192,192],[128,128,128],[255,0,0],[0,255,0],[255,255,0],[0,0,255],[255,0,255],[0,255,255],[255,255,255]];
+ if(mode==='16')return base;
+ p.push(...base);
+ const levels=mode==='216'?[0,51,102,153,204,255]:[0,95,135,175,215,255];
+ for(let r of levels)for(let g of levels)for(let b of levels)p.push([r,g,b]);
+ if(mode==='256')for(let i=0;i<24;i++){let v=8+i*10;p.push([v,v,v])}
+ return p;
+}
+function nearest(rgb,p){let best=0,bd=Infinity;for(let i=0;i<p.length;i++){const q=p[i],d=(rgb[0]-q[0])**2*0.30+(rgb[1]-q[1])**2*0.59+(rgb[2]-q[2])**2*0.11;if(d<bd){bd=d;best=i}}return best}
+let pixels=[],palette=[];
+function render(){
+ if(!source)return;
+ const o=settings();canvas.width=o.w;canvas.height=o.h;
+ drawSource(ctx,o.w,o.h,o);
+ const im=ctx.getImageData(0,0,o.w,o.h),d=im.data;
+ palette=xtermPalette(o.colors);pixels=[];
+ const contrast=(259*(o.c+255))/(255*(259-o.c));
+ for(let i=0;i<d.length;i+=4){
+  let r=d[i],g=d[i+1],b=d[i+2];
+  r=contrast*(r-128)+128+o.b*2.55;g=contrast*(g-128)+128+o.b*2.55;b=contrast*(b-128)+128+o.b*2.55;
+  const gray=.2126*r+.7152*g+.0722*b, sat=1+o.s/100;
+  r=gray+(r-gray)*sat;g=gray+(g-gray)*sat;b=gray+(b-gray)*sat;
+  const rgb=[r,g,b].map(v=>Math.max(0,Math.min(255,Math.round(v))));
+  const ix=nearest(rgb,palette);pixels.push(ix);
+  const c=palette[ix];d[i]=c[0];d[i+1]=c[1];d[i+2]=c[2];d[i+3]=255;
+ }
+ ctx.putImageData(im,0,0);
+ setStatus(`Предпросмотр: ${o.w} × ${o.h} · ${palette.length} цветов`);
+ $('generate').disabled=false;
+}
+function makeCode(){
+ const o=settings();if(!pixels.length)return '';
+ // Encode one palette index per byte. The code uses a plain numeric array for broad JS compatibility.
+ const chunks=[];
+ for(let i=0;i<pixels.length;i+=o.w)chunks.push(pixels.slice(i,i+o.w).join(','));
+ const rows=chunks.map(x=>'    ['+x+']').join(',\n');
+ return `// TextModeCloud image renderer — generated by TextMode Image Converter
+// Set the TextModeCloud grid to ${o.w} columns × ${o.h} rows.
+
+const IMAGE = [
+${rows}
+];
+
+const COLORS = ${JSON.stringify(palette)};
+
+exports.frame = function(grid) {
+    const h = grid.length;
+    const w = grid[0].length;
+    const imageH = IMAGE.length;
+    const imageW = IMAGE[0].length;
+    const symbol = ${JSON.stringify(o.symbol)};
+    const transparentBackground = ${o.transparent};
+
+    // Scale to the grid without adding bars. The converter has already
+    // prepared the selected aspect ratio and fit mode.
+    for (let y = 0; y < h; y++) {
+        const sy = Math.min(imageH - 1, Math.floor(y * imageH / h));
+        for (let x = 0; x < w; x++) {
+            const sx = Math.min(imageW - 1, Math.floor(x * imageW / w));
+            const colorIndex = IMAGE[sy][sx];
+            grid[y][x].ch = symbol;
+            grid[y][x].fg = colorIndex;
+            grid[y][x].bg = transparentBackground ? 16 : colorIndex;
+        }
+    }
+};`;
+}
+$('convert').onclick=render;
+$('generate').onclick=()=>{lastCode=makeCode();$('output').value=lastCode;$('copy').disabled=!lastCode;$('download').disabled=!lastCode;setStatus('Код готов. Скопируй его или скачай файл .js.')};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(lastCode);setStatus('Код скопирован.')}catch(e){$('output').select();document.execCommand('copy');setStatus('Код скопирован.')}};
+$('download').onclick=()=>{const blob=new Blob([lastCode],{type:'text/javascript'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='textmode-image.js';a.click();URL.revokeObjectURL(a.href)};
+$('reset').onclick=()=>{$('width').value=96;$('height').value=96;$('fit').value='contain';$('brightness').value=0;$('contrast').value=0;$('saturation').value=0;$('colors').value='256';$('symbol').value='█';$('transparent').checked=false;updateLabels();render()};
+function updateLabels(){['brightness','contrast','saturation'].forEach(id=>$(id+'Val').textContent=$(id).value)}
+['brightness','contrast','saturation'].forEach(id=>$(id).addEventListener('input',()=>{updateLabels();render()}));
+['width','height','fit','colors','symbol','transparent'].forEach(id=>$(id).addEventListener('change',render));
+
+// Pixel editor and frame animation
+const paint=$('paint'), pctx=paint.getContext('2d',{willReadFrequently:true});
+let artFrames=[], currentFrame=0, playing=false, playTimer=null, painting=false;
+const undoStack=[];
+function saveHistory(){
+ // Always create a real frame before taking a snapshot.
+ if(!artFrames.length)syncEditorFromPreview();
+ undoStack.push({frames:artFrames.map(f=>f.slice()),currentFrame});
+ if(undoStack.length>100)undoStack.shift();
+}
+function undo(){
+ if(!undoStack.length){setStatus('Пока нечего отменять.');return}
+ stopPlayback();
+ const state=undoStack.pop();
+ artFrames=state.frames.map(f=>f.slice());
+ currentFrame=Math.max(0,Math.min(state.currentFrame,artFrames.length-1));
+ ensureFrames();drawPaint();setStatus('Последнее действие отменено.');
+}
+$('undoBtn').addEventListener('click',undo);
+function handleUndoShortcut(ev){
+ const isUndo=(ev.ctrlKey||ev.metaKey)&&(ev.code==='KeyZ'||String(ev.key).toLowerCase()==='z')&&!ev.shiftKey;
+ if(!isUndo)return;
+ const active=document.activeElement;
+ const isTextEditing=active&&(active.tagName==='TEXTAREA'||
+  (active.tagName==='INPUT'&&['text','search','email','url','password'].includes(active.type))||
+  active.isContentEditable);
+ if(isTextEditing)return;
+ ev.preventDefault();
+ ev.stopImmediatePropagation();
+ undo();
+}
+document.addEventListener('keydown',handleUndoShortcut,true);
+window.addEventListener('keydown',handleUndoShortcut,true);
+function hexToRgb(hex){return [parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5,7),16)]}
+function ensureFrames(){
+ const o=settings();
+ if(!artFrames.length || artFrames[0].length!==o.w*o.h){
+  const base=pixels.length===o.w*o.h?pixels.slice():Array(o.w*o.h).fill(0);
+  artFrames=[base];currentFrame=0;
+ }
+ if(!palette.length) palette=xtermPalette(o.colors);
+ paint.width=o.w;paint.height=o.h;
+}
+function drawPaint(){
+ if(!artFrames.length)return;
+ const o=settings(), data=pctx.createImageData(o.w,o.h), frame=artFrames[currentFrame];
+ for(let i=0;i<frame.length;i++){
+  const c=palette[frame[i]]||[0,0,0], k=i*4;
+  data.data[k]=c[0];data.data[k+1]=c[1];data.data[k+2]=c[2];data.data[k+3]=255;
+ }
+ pctx.putImageData(data,0,0);
+ $('frameInfo').textContent=`Кадр ${currentFrame+1} из ${artFrames.length} · ${o.w} × ${o.h}`;
+}
+function syncEditorFromPreview(){artFrames=[pixels.slice()];currentFrame=0;ensureFrames();drawPaint()}
+function pixelAt(ev){
+ const r=paint.getBoundingClientRect(), x=Math.floor((ev.clientX-r.left)/r.width*paint.width), y=Math.floor((ev.clientY-r.top)/r.height*paint.height);
+ return [Math.max(0,Math.min(paint.width-1,x)),Math.max(0,Math.min(paint.height-1,y))];
+}
+function paintAt(ev){
+ if(!artFrames.length)syncEditorFromPreview();
+ const [x,y]=pixelAt(ev),o=settings(), tool=$('drawTool').value, size=Number($('brushSize').value),frame=artFrames[currentFrame];
+ if(tool==='pick'){const picked=frame[y*o.w+x],c=palette[picked]||[255,255,255];$('drawColor').value='#'+c.map(v=>v.toString(16).padStart(2,'0')).join('');return}
+ let idx=0;
+ if(tool==='pen'||tool==='fill'){const rgb=hexToRgb($('drawColor').value);idx=nearest(rgb,palette)}
+ if(tool==='fill'){
+  const target=frame[y*o.w+x];
+  if(target===idx)return;
+  // Four-direction flood fill, restricted to the connected region of the clicked color.
+  const queue=[y*o.w+x], seen=new Uint8Array(o.w*o.h);
+  seen[queue[0]]=1;
+  for(let head=0;head<queue.length;head++){
+   const pos=queue[head];
+   if(frame[pos]!==target)continue;
+   frame[pos]=idx;
+   const xx=pos%o.w, yy=(pos/o.w)|0;
+   const neighbors=[];
+   if(xx>0)neighbors.push(pos-1);
+   if(xx<o.w-1)neighbors.push(pos+1);
+   if(yy>0)neighbors.push(pos-o.w);
+   if(yy<o.h-1)neighbors.push(pos+o.w);
+   for(const n of neighbors)if(!seen[n]&&frame[n]===target){seen[n]=1;queue.push(n)}
+  }
+  drawPaint();return;
+ }
+ const radius=Math.floor(size/2);
+ for(let yy=Math.max(0,y-radius);yy<=Math.min(o.h-1,y+radius);yy++)
+  for(let xx=Math.max(0,x-radius);xx<=Math.min(o.w-1,x+radius);xx++)
+   frame[yy*o.w+xx]=idx;
+ drawPaint();
+}
+const brushCursor=$('brushCursor'), paintWrap=$('paintWrap');
+function updateBrushCursor(ev){
+ const r=paint.getBoundingClientRect(),wr=paintWrap.getBoundingClientRect();
+ const inside=ev.clientX>=r.left&&ev.clientX<=r.right&&ev.clientY>=r.top&&ev.clientY<=r.bottom;
+ if(!inside){brushCursor.style.display='none';return}
+ const [x,y]=pixelAt(ev),size=['fill','pick'].includes($('drawTool').value)?1:Number($('brushSize').value);
+ const cellW=r.width/paint.width,cellH=r.height/paint.height;
+ const left=r.left-wr.left+(x-size/2+0.5)*cellW;
+ const top=r.top-wr.top+(y-size/2+0.5)*cellH;
+ brushCursor.style.display='block';
+ brushCursor.style.width=(size*cellW)+'px';brushCursor.style.height=(size*cellH)+'px';
+ brushCursor.style.left=left+'px';brushCursor.style.top=top+'px';
+}
+paint.addEventListener('pointerdown',ev=>{if($('drawTool').value!=='pick')saveHistory();painting=true;paint.setPointerCapture(ev.pointerId);updateBrushCursor(ev);paintAt(ev)});
+paint.addEventListener('pointermove',ev=>{updateBrushCursor(ev);if(painting&&!['pick','fill'].includes($('drawTool').value))paintAt(ev)});
+paint.addEventListener('pointerleave',()=>{if(!painting)brushCursor.style.display='none'});
+paint.addEventListener('pointerup',()=>{painting=false});
+paint.addEventListener('pointercancel',()=>{painting=false;brushCursor.style.display='none'});
+$('brushSize').addEventListener('change',()=>{if(brushCursor.style.display!=='none')brushCursor.style.display='none'});
+function stopPlayback(){playing=false;if(playTimer)clearInterval(playTimer);playTimer=null}
+$('newFrame').onclick=()=>{stopPlayback();saveHistory();if(!artFrames.length)syncEditorFromPreview();artFrames.splice(currentFrame+1,0,artFrames[currentFrame].slice());currentFrame++;drawPaint()};
+$('dupFrame').onclick=()=>$('newFrame').click();
+$('delFrame').onclick=()=>{stopPlayback();saveHistory();if(artFrames.length<=1){artFrames[0].fill(0)}else{artFrames.splice(currentFrame,1);currentFrame=Math.min(currentFrame,artFrames.length-1)}drawPaint()};
+$('clearFrame').onclick=()=>{saveHistory();artFrames[currentFrame].fill(0);drawPaint()};
+$('prevFrame').onclick=()=>{stopPlayback();currentFrame=(currentFrame-1+artFrames.length)%artFrames.length;drawPaint()};
+$('nextFrame').onclick=()=>{stopPlayback();currentFrame=(currentFrame+1)%artFrames.length;drawPaint()};
+$('playAnim').onclick=()=>{if(!artFrames.length)syncEditorFromPreview();stopPlayback();playing=true;playTimer=setInterval(()=>{currentFrame=(currentFrame+1)%artFrames.length;drawPaint()},Number($('fps').value));};
+$('stopAnim').onclick=stopPlayback;
+
+// Replace generation with frame-aware output
+const oldMakeCode=makeCode;
+makeCode=function(){
+ if(!artFrames.length)syncEditorFromPreview();
+ const o=settings(),frames=artFrames.map(f=>f.map(v=>Math.max(0,Math.min(palette.length-1,v))));
+ const frameRows=frames.map(frame=>'[\n'+Array.from({length:o.h},(_,y)=>'        ['+frame.slice(y*o.w,(y+1)*o.w).join(',')+']').join(',\n')+'\n    ]').join(',\n');
+ return `// TextModeCloud image / animation — generated by TextMode Image Converter
+// Grid target: ${o.w} columns × ${o.h} rows
+const FRAMES = [
+    ${frameRows}
+];
+const COLORS = ${JSON.stringify(palette)};
+const FRAME_DELAY = ${Number($('fps').value)};
+const SYMBOL = ${JSON.stringify(o.symbol)};
+const TRANSPARENT_BACKGROUND = ${o.transparent};
+exports.frame = function(grid) {
+    const h = grid.length, w = grid[0].length;
+    const frameIndex = Math.floor(Date.now() / FRAME_DELAY) % FRAMES.length;
+    const frame = FRAMES[frameIndex];
+    const imageH = frame.length, imageW = frame[0].length;
+    for (let y = 0; y < h; y++) {
+        const sy = Math.min(imageH - 1, Math.floor(y * imageH / h));
+        for (let x = 0; x < w; x++) {
+            const sx = Math.min(imageW - 1, Math.floor(x * imageW / w));
+            const colorIndex = frame[sy][sx], color = COLORS[colorIndex];
+            grid[y][x].ch = SYMBOL;
+            grid[y][x].fg = colorIndex;
+            grid[y][x].bg = TRANSPARENT_BACKGROUND ? 16 : colorIndex;
+        }
+    }
+};`;
+};
+const oldRender=render;
+render=function(){oldRender();if(source){artFrames=[];syncEditorFromPreview()}};
+$('generate').onclick=()=>{lastCode=makeCode();$('output').value=lastCode;$('copy').disabled=!lastCode;$('download').disabled=!lastCode;setStatus(`Код готов: ${artFrames.length} кадр(ов).`)};
+// Initialize the drawing palette and an empty frame even before an image is loaded.
+palette=xtermPalette(settings().colors);
+artFrames=[Array(settings().w*settings().h).fill(0)];
+currentFrame=0;
+// The editor can generate code from a blank canvas; no photo is required.
+$('generate').disabled=false;
+drawPaint();
+updateLabels();
+</script>
+</body></html>
